@@ -1,0 +1,9 @@
+flask
+pillow
+unidecode
+requests
+gTTS
+pydub
+static-ffmpeg
+SpeechRecognition
+gunicorn
