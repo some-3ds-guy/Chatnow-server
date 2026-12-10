@@ -1,9 +1,6 @@
 flask
-pillow
-unidecode
 requests
+pillow
 gTTS
-pydub
-static-ffmpeg
 SpeechRecognition
 gunicorn
