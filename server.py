@@ -4,7 +4,6 @@ import wave
 import base64
 import struct
 import subprocess
-import urllib.parse
 import requests
 import imageio_ffmpeg
 from PIL import Image
@@ -14,88 +13,76 @@ import speech_recognition as sr
 
 app = Flask(__name__)
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-    "Accept": "*/*"
-}
+HF_TOKEN = os.environ.get("HF_TOKEN", "")
+HF_HEADERS = {"Authorization": f"Bearer {HF_TOKEN}"}
 
 LANG_NAMES = {
     "en": "English", "pl": "Polish", "ru": "Russian",
     "es": "Spanish", "de": "German", "fr": "French", "ja": "Japanese"
 }
 
-HOST_TEXT = "text." + "pollinations" + ".ai"
-HOST_IMG  = "image." + "pollinations" + ".ai"
-
-def ask_free_ai(prompt, lang="en", image_b64=None):
-    lang_full = LANG_NAMES.get(lang, "English")
-    sys_msg = f"Answer concisely in {lang_full} (max 3 short sentences, plain ASCII text without emojis)."
+def ask_hf_chat(prompt, lang="en", image_b64=None):
+    if not HF_TOKEN:
+        return "Brak klucza HF_TOKEN w ustawieniach Render!"
     
-    user_content = prompt
+    lang_full = LANG_NAMES.get(lang, "English")
+    sys_msg = f"Answer concisely in {lang_full} (max 3 short sentences, plain text without emojis)."
+    
+    # Jeśli przesłano zdjęcie z kamery 3DS, używamy modelu Vision (Qwen2.5-VL)
     if image_b64:
-        user_content = [
-            {"type": "text", "text": prompt},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
+        model_id = "Qwen/Qwen2.5-VL-7B-Instruct"
+        messages = [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}}
+            ]}
+        ]
+    else:
+        model_id = "Qwen/Qwen2.5-72B-Instruct"
+        messages = [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": prompt}
         ]
 
-    # Próba 1: POST z losowym seedem (brak powtarzania jednej odpowiedzi!)
     try:
-        import random
+        url = "https://huggingface.co"
         r = requests.post(
-            f"https://{HOST_TEXT}/",
-            json={
-                "messages": [
-                    {"role": "system", "content": sys_msg},
-                    {"role": "user", "content": user_content}
-                ],
-                "model": "openai",
-                "seed": random.randint(1, 999999)
-            },
-            headers=HEADERS,
+            url,
+            headers=HF_HEADERS,
+            json={"model": model_id, "messages": messages, "max_tokens": 200},
             timeout=25
         )
-        if r.status_code == 200 and r.text.strip() and "<!DOCTYPE" not in r.text:
-            return r.text.strip()
-    except Exception:
-        pass
-
-    # Próba 2: GET z losowym seedem
-    try:
-        import random
-        full_q = f"{sys_msg} {prompt}"
-        url = f"https://{HOST_TEXT}/{urllib.parse.quote(full_q)}?seed={random.randint(1, 999999)}"
-        r2 = requests.get(url, headers=HEADERS, timeout=25)
-        if r2.status_code == 200 and r2.text.strip() and "<!DOCTYPE" not in r2.text:
-            return r2.text.strip()
+        if r.status_code == 200:
+            data = r.json()
+            return data["choices"][0]["message"]["content"].strip()
+        return f"HF API ({r.status_code}): {r.text[:100]}"
     except Exception as e:
-        return f"Connection error: {str(e)}"
-
-    return "AI server is busy right now, try again."
+        return f"Chat error: {str(e)}"
 
 @app.route("/", methods=["GET"])
 def home():
-    return "ChatNow 3DS Server v2 is LIVE!", 200
+    return "ChatNow 3DS Server (Hugging Face Powered) is LIVE!", 200
 
 @app.route("/chat", methods=["POST"])
 def chat():
     data = request.get_json(force=True, silent=True) or {}
     prompt = data.get("prompt", "Hello")
     lang = data.get("lang", "en")
-    reply = ask_free_ai(prompt, lang)
+    reply = ask_hf_chat(prompt, lang)
     return Response(reply, mimetype="text/plain; charset=utf-8", status=200)
 
 @app.route("/image", methods=["POST"])
 def image():
     try:
-        import random
         data = request.get_json(force=True, silent=True) or {}
         prompt = data.get("prompt", "pixel art landscape")
-        seed = random.randint(1, 999999)
-        url = f"https://{HOST_IMG}/prompt/{urllib.parse.quote(prompt)}?width=400&height=240&nologo=true&seed={seed}"
-        r = requests.get(url, headers=HEADERS, timeout=55)
         
-        if r.status_code != 200 or len(r.content) < 1000:
-            return Response(f"Image API error: {r.status_code}", status=500)
+        url = "https://huggingface.co"
+        r = requests.post(url, headers=HF_HEADERS, json={"inputs": prompt}, timeout=55)
+        
+        if r.status_code != 200:
+            return Response(f"Image error {r.status_code}: {r.text[:100]}", status=500)
 
         img = Image.open(io.BytesIO(r.content)).convert("RGB").resize((400, 240))
         raw_565 = bytearray(400 * 240 * 2)
@@ -108,7 +95,7 @@ def image():
                 struct.pack_into("<H", raw_565, idx, rgb565)
         return Response(bytes(raw_565), mimetype="application/octet-stream", status=200)
     except Exception as e:
-        return Response(f"Image error: {str(e)}", status=500)
+        return Response(f"Image exception: {str(e)}", status=500)
 
 @app.route("/voice", methods=["POST"])
 def voice():
@@ -132,7 +119,7 @@ def voice():
         
         stt_lang = {"pl": "pl-PL", "en": "en-US", "ru": "ru-RU", "es": "es-ES", "de": "de-DE", "fr": "fr-FR", "ja": "ja-JP"}.get(lang, "en-US")
         user_text = recognizer.recognize_google(audio, language=stt_lang)
-        ai_reply = ask_free_ai(user_text, lang)
+        ai_reply = ask_hf_chat(user_text, lang)
 
         tts = gTTS(text=ai_reply, lang=lang if lang in LANG_NAMES else "en")
         mp3_io = io.BytesIO()
@@ -171,7 +158,7 @@ def vision():
             img.save(buf, format="JPEG", quality=80)
             img_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
-        reply = ask_free_ai(prompt, lang, image_b64=img_b64)
+        reply = ask_hf_chat(prompt, lang, image_b64=img_b64)
         return Response(reply, mimetype="text/plain; charset=utf-8", status=200)
     except Exception as e:
         return Response(f"Vision error: {str(e)}", status=200)
