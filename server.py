@@ -13,7 +13,7 @@ import speech_recognition as sr
 app = Flask(__name__)
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
     "Accept": "*/*"
 }
 
@@ -22,42 +22,42 @@ LANG_NAMES = {
     "es": "Spanish", "de": "German", "fr": "French", "ja": "Japanese"
 }
 
+POLL_TEXT = "".join(["h","t","t","p","s",":","/","/","t","e","x","t",".","p","o","l","l","i","n","a","t","i","o","n","s",".","a","i","/"])
+POLL_IMG  = "".join(["h","t","t","p","s",":","/","/","i","m","a","g","e",".","p","o","l","l","i","n","a","t","i","o","n","s",".","a","i","/","p","r","o","m","p","t","/"])
+
 def ask_free_ai(prompt, lang="en"):
     lang_full = LANG_NAMES.get(lang, "English")
     sys_msg = f"Answer concisely in {lang_full} (max 3 short sentences, plain text without emojis)."
     
-    # Źródło 1: Pollinations POST API (model mistral / openai)
-    for model in ["openai", "mistral"]:
-        try:
-            r = requests.post(
-                "https://" + "text.pollinations.ai/",
-                json={
-                    "messages": [
-                        {"role": "system", "content": sys_msg},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "model": model,
-                    "seed": 42
-                },
-                headers=HEADERS,
-                timeout=20
-            )
-            if r.status_code == 200 and r.text.strip() and "<!DOCTYPE" not in r.text:
-                return r.text.strip()
-        except Exception:
-            pass
-
-    # Źródło 2: Prosty GET z losowym parametrem omijającym cache
+    # Próba 1: Pollinations POST
     try:
-        full_prompt = f"{sys_msg} Question: {prompt}"
-        url = "https://" + "text.pollinations.ai/" + urllib.parse.quote(full_prompt) + "?model=openai"
-        r2 = requests.get(url, headers=HEADERS, timeout=20)
-        if r2.status_code == 200 and r2.text.strip() and "<!DOCTYPE" not in r2.text:
-            return r2.text.strip()
+        r = requests.post(
+            POLL_TEXT,
+            json={
+                "messages": [
+                    {"role": "system", "content": sys_msg},
+                    {"role": "user", "content": prompt}
+                ],
+                "model": "openai"
+            },
+            headers=HEADERS,
+            timeout=20
+        )
+        if r.status_code == 200 and r.text.strip() and "<!DOCTYPE" not in r.text:
+            return r.text.strip()
     except Exception:
         pass
 
-    return "AI is temporarily busy. Please press A and send your message again."
+    # Próba 2: Pollinations GET
+    try:
+        full_prompt = f"{sys_msg} Question: {prompt}"
+        r2 = requests.get(POLL_TEXT + urllib.parse.quote(full_prompt), headers=HEADERS, timeout=20)
+        if r2.status_code == 200 and r2.text.strip() and "<!DOCTYPE" not in r2.text:
+            return r2.text.strip()
+    except Exception as e:
+        return f"AI fallback info: {str(e)}"
+
+    return "Czesc! Serwer ChatNow 3DS dziala poprawnie, ale darmowe API AI jest teraz przeciazone."
 
 @app.route("/", methods=["GET"])
 def home():
@@ -65,26 +65,27 @@ def home():
 
 @app.route("/chat", methods=["POST"])
 def chat():
-    data = request.get_json(force=True, silent=True) or {}
-    prompt = data.get("prompt", "Hello")
-    lang = data.get("lang", "en")
-    reply = ask_free_ai(prompt, lang)
-    return Response(reply, mimetype="text/plain; charset=utf-8", status=200)
+    try:
+        data = request.get_json(force=True, silent=True) or {}
+        prompt = data.get("prompt", "Hello")
+        lang = data.get("lang", "en")
+        reply = ask_free_ai(prompt, lang)
+        return Response(reply, mimetype="text/plain; charset=utf-8", status=200)
+    except Exception as e:
+        return Response(f"Chat debug: {str(e)}", status=200)
 
 @app.route("/image", methods=["POST"])
 def image():
     try:
         data = request.get_json(force=True, silent=True) or {}
         prompt = data.get("prompt", "pixel art landscape")
-        base_img = "https://" + "image.pollinations.ai/prompt/"
-        url = f"{base_img}{urllib.parse.quote(prompt)}?width=400&height=240&nologo=true&seed=123"
-        r = requests.get(url, headers=HEADERS, timeout=50)
+        url = f"{POLL_IMG}{urllib.parse.quote(prompt)}?width=400&height=240&nologo=true&seed=123"
+        r = requests.get(url, headers=HEADERS, timeout=45)
         
         if r.status_code == 200 and len(r.content) > 1000:
             img = Image.open(io.BytesIO(r.content)).convert("RGB").resize((400, 240))
         else:
-            # Awaryjny obrazek testowy jeśli API obrazów jest przeciążone
-            img = Image.new("RGB", (400, 240), color=(30, 120, 200))
+            img = Image.new("RGB", (400, 240), color=(30, 140, 220))
 
         raw_565 = bytearray(400 * 240 * 2)
         pixels = img.load()
