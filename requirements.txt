@@ -3,4 +3,5 @@ requests
 pillow
 gTTS
 SpeechRecognition
+imageio-ffmpeg
 gunicorn
